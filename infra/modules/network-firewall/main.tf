@@ -151,7 +151,7 @@ resource "aws_networkfirewall_firewall_policy" "hub" {
 }
 
 resource "aws_networkfirewall_firewall" "hub" {
-  #checkov:skip=CKV_AWS_226:Deletion protection is enabled by default and in production; intentionally configurable for ephemeral staging
+  #checkov:skip=CKV_AWS_344:Deletion protection is enabled by default and in production; intentionally configurable for ephemeral staging
   name                              = "${var.name_prefix}-network-firewall"
   firewall_policy_arn               = aws_networkfirewall_firewall_policy.hub.arn
   vpc_id                            = var.vpc_id

@@ -171,6 +171,7 @@ resource "aws_lb_target_group" "suricata" {
 }
 
 resource "aws_lb_listener" "gwlb" {
+  #checkov:skip=CKV_AWS_2:AWS Gateway Load Balancer listeners forward L3 GENEVE traffic and do not support port or HTTPS protocol attributes
   load_balancer_arn = aws_lb.gwlb.arn
 
   default_action {
@@ -214,7 +215,7 @@ resource "aws_autoscaling_group" "suricata" {
 }
 
 resource "aws_vpc_endpoint_service" "gwlb" {
-  acceptance_required        = false
+  acceptance_required        = true
   gateway_load_balancer_arns = [aws_lb.gwlb.arn]
 
   tags = merge(var.tags, {
@@ -233,4 +234,11 @@ resource "aws_vpc_endpoint" "gwlb_per_az" {
   tags = merge(var.tags, {
     Name = "${var.name_prefix}-gwlb-vpce-${each.key}"
   })
+}
+
+resource "aws_vpc_endpoint_connection_accepter" "gwlb_per_az" {
+  for_each = aws_vpc_endpoint.gwlb_per_az
+
+  vpc_endpoint_service_id = aws_vpc_endpoint_service.gwlb.id
+  vpc_endpoint_id         = each.value.id
 }

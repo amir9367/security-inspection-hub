@@ -1,0 +1,38 @@
+services:
+  inspection-hub:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: security-inspection-hub:local
+    container_name: security-inspection-hub
+    restart: unless-stopped
+    # Host network is required for Suricata IDS (AF_PACKET) and IPS (NFQUEUE) to see server traffic
+    network_mode: host
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+      - SYS_NICE
+    environment:
+      # Operating mode:
+      #   ids       -> Passive inspection on SECHUB_IFACE (safe default; alerts logged to eve.json)
+      #   ips       -> Inline drop/reject via Linux NFQUEUE (requires nftables/iptables NFQUEUE rules)
+      #   sync-only -> Compiles YAML rules & runs periodic Threat-Intel sync without starting Suricata
+      SECHUB_MODE: "${SECHUB_MODE:-ids}"
+      SECHUB_ENV: "${SECHUB_ENV:-selfhosted}"
+      SECHUB_IFACE: "${SECHUB_IFACE:-eth0}"
+      SECHUB_NFQUEUE: "${SECHUB_NFQUEUE:-0}"
+      SECHUB_ENV_FILE: "/etc/sechub/rules/environments/${SECHUB_ENV:-selfhosted}.yaml"
+      SECHUB_RULES_DIR: "/etc/sechub/rules"
+      SECHUB_FEEDS_FILE: "/etc/sechub/rules/threat-intel/feeds.yaml"
+      SECHUB_SAFELIST_FILE: "/etc/sechub/rules/threat-intel/safelist.yaml"
+      TI_SYNC_INTERVAL_SECONDS: "${TI_SYNC_INTERVAL_SECONDS:-900}"
+    volumes:
+      # Mount local rules read-only so you can edit YAML policies and reload without rebuilding
+      - ./rules:/etc/sechub/rules:ro
+      - ./deploy/selfhosted/suricata.yaml:/etc/sechub/suricata.yaml:ro
+      - sechub-data:/var/lib/sechub
+      - sechub-logs:/var/log/suricata
+
+volumes:
+  sechub-data:
+  sechub-logs:

@@ -1,0 +1,11 @@
+.git/
+.github/
+target/
+dist/
+infra/
+docs/
+scripts/
+*.md
+*.log
+.DS_Store
+Thumbs.db

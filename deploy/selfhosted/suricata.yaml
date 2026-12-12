@@ -1,0 +1,113 @@
+%YAML 1.1
+---
+# Self-Hosted Centralized Security Inspection Hub — Suricata Configuration
+
+vars:
+  address-groups:
+    HOME_NET: "[10.0.0.0/8,172.16.0.0/12,192.168.0.0/16]"
+    EXTERNAL_NET: "!$HOME_NET"
+  port-groups:
+    HTTP_PORTS: "80"
+    SHELLCODE_PORTS: "!80"
+    ORACLE_PORTS: 1521
+    SSH_PORTS: 22
+    DNP3_PORTS: 20000
+    MODBUS_PORTS: 502
+    FILE_DATA_PORTS: "[$HTTP_PORTS,110,143]"
+    FTP_PORTS: 21
+
+default-log-dir: /var/log/suricata/
+default-rule-path: /var/lib/sechub/rules
+
+rule-files:
+  - threat-intel.rules
+  - combined-gitops.rules
+
+# Suricata default action-order: explicit allowlist 'pass' rules permit approved flows,
+# while all unapproved traffic falls through to 'drop'/'reject' (Threat-Intel + default-deny).
+# Anti-lockout safelisting ensures protected management/AWS/partner ranges never enter TI drops.
+action-order:
+  - pass
+  - drop
+  - reject
+  - alert
+
+outputs:
+  - fast:
+      enabled: yes
+      filename: fast.log
+      append: yes
+  - eve-log:
+      enabled: yes
+      filetype: regular
+      filename: eve.json
+      community-id: true
+      types:
+        - alert:
+            tagged-packets: yes
+            metadata: yes
+        - drop:
+            alerts: yes
+            flows: all
+        - tls:
+            extended: yes
+        - dns:
+            version: 2
+        - http:
+            extended: yes
+        - flow
+
+logging:
+  default-log-level: notice
+  outputs:
+    - console:
+        enabled: yes
+    - file:
+        enabled: yes
+        level: info
+        filename: /var/log/suricata/suricata.log
+
+unix-command:
+  enabled: yes
+  filename: /var/run/suricata/suricata-command.socket
+
+app-layer:
+  protocols:
+    tls:
+      enabled: yes
+      detection-ports:
+        dp: 443
+    http:
+      enabled: yes
+    dns:
+      tcp:
+        enabled: yes
+        detection-ports:
+          dp: 53
+      udp:
+        enabled: yes
+        detection-ports:
+          dp: 53
+
+stream:
+  memcap: 64mb
+  checksum-validation: no
+  inline: auto
+  reassembly:
+    memcap: 256mb
+    depth: 1mb
+
+nfq:
+  mode: accept
+  repeat-mark: 1
+  repeat-mask: 1
+  fail-open: yes
+
+af-packet:
+  - interface: default
+    threads: auto
+    cluster-id: 99
+    cluster-type: cluster_flow
+    defrag: yes
+    use-mmap: yes
+    tpacket-v3: yes
