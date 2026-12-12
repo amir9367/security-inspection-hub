@@ -1,0 +1,8 @@
+# Abuse.ch Feodo Tracker Botnet C2 IPs - Local Verification Fixture
+185.220.101.42
+91.240.118.172
+194.26.29.113
+169.254.169.254
+198.51.100.12
+203.0.113.55
+89.248.165.74

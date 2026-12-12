@@ -1,0 +1,9 @@
+; Spamhaus DROP List - Local Verification Fixture
+; Format: CIDR ; SBL Reference
+192.0.2.0/25 ; SBL100001
+192.0.2.128/25 ; SBL100002
+198.18.10.0/24 ; SBL100003
+198.18.11.0/24 ; SBL100004
+10.10.0.0/16 ; SBL999999 - Intentional RFC1918 poisoned entry (must be stripped by safelist)
+45.155.205.0/24 ; SBL100005
+185.220.101.0/24 ; SBL100006

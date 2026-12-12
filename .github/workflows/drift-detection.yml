@@ -1,0 +1,35 @@
+name: Scheduled Infrastructure & Policy Drift Detection
+
+on:
+  schedule:
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  drift-check:
+    name: Detect Live AWS Hub Drift
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        environment: [staging, prod]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS Read-Only Audit Role via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DRIFT_AUDIT_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+
+      - name: Run Detailed Exitcode Plan (0=No Drift, 2=Drift Detected)
+        run: |
+          terraform -chdir=infra/environments/${{ matrix.environment }} init
+          terraform -chdir=infra/environments/${{ matrix.environment }} plan -detailed-exitcode -no-color

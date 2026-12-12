@@ -1,0 +1,6 @@
+# Abuse.ch URLhaus Malware Distribution Domains - Local Verification Fixture
+payload-stage1.badactor.invalid
+c2-beacon.botnet-ops.invalid
+api.stripe.com
+exfil-drop.malicious-c2.invalid
+update-loader.trojan-cdn.invalid

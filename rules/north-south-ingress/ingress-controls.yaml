@@ -1,0 +1,60 @@
+api_version: sec-hub.io/v1
+policy_set: north-south-ingress-controls
+description: Edge ingress inspection enforcing TLS-only inbound access to edge ALB and blocking known exploit patterns.
+direction: north-south-ingress
+sid_namespace_base: 3000000
+capacity_budget: 300
+rules:
+  - id: IN-001
+    action: drop
+    protocol: http
+    source: any
+    source_port: any
+    destination: "$INGRESS_ALB"
+    destination_port: "443"
+    suricata_options:
+      - 'content:"${jndi:"; nocase'
+      - 'classtype:attempted-admin'
+    log: true
+    metadata:
+      change_ticket: SEC-3001
+      owner: threat-detection-eng
+      justification: Block inbound Log4Shell JNDI injection payloads after TLS decryption.
+      compliance_controls:
+        - NIST-SI-4
+        - PCI-DSS-11.5
+
+  - id: IN-002
+    action: pass
+    protocol: tls
+    source: any
+    source_port: any
+    destination: "$INGRESS_ALB"
+    destination_port: "443"
+    tls_sni:
+      - "api.regulated-app.example"
+      - "portal.regulated-app.example"
+    log: true
+    metadata:
+      change_ticket: CAB-3002
+      owner: edge-platform-team
+      justification: Allow inspected inbound HTTPS requests exclusively for approved production SNI hostnames.
+      compliance_controls:
+        - NIST-SC-7
+        - SOC2-CC6.6
+
+  - id: IN-999
+    action: drop
+    protocol: ip
+    source: any
+    source_port: any
+    destination: any
+    destination_port: any
+    log: true
+    metadata:
+      change_ticket: SEC-3000
+      owner: security-architecture
+      justification: Mandatory fail-closed default deny for all unapproved inbound edge traffic.
+      compliance_controls:
+        - NIST-SC-7(5)
+        - PCI-DSS-1.2.1

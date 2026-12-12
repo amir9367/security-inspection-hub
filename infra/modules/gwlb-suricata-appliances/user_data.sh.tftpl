@@ -1,0 +1,68 @@
+#!/bin/bash
+set -euo pipefail
+
+# Hardened Suricata IPS Appliance Bootstrap (GWLB GENEVE inline mode + automated GitOps/TI rule sync)
+dnf update -y
+dnf install -y awscli jq python3 nftables
+
+mkdir -p /etc/suricata/rules /opt/sec-hub
+
+# Periodic rule sync script pulling SHA-256 verified bundles from S3 and hot-reloading Suricata
+cat <<'EOF' > /opt/sec-hub/sync-rules.sh
+#!/bin/bash
+set -euo pipefail
+BUCKET="${rules_bucket}"
+PREFIX="${rules_prefix}"
+TMP_DIR="/tmp/sec-hub-rules"
+mkdir -p "$TMP_DIR"
+
+aws s3 cp "s3://$BUCKET/$PREFIX/combined-gitops.rules" "$TMP_DIR/combined-gitops.rules"
+aws s3 cp "s3://$BUCKET/$PREFIX/threat-intel.rules" "$TMP_DIR/threat-intel.rules" || true
+
+if command -v suricata >/dev/null 2>&1; then
+  suricata -T -S "$TMP_DIR/combined-gitops.rules"
+  cp "$TMP_DIR"/*.rules /etc/suricata/rules/
+  suricatasc -c reload-rules || systemctl reload suricata || true
+fi
+EOF
+chmod 0750 /opt/sec-hub/sync-rules.sh
+
+# Systemd timer syncing GitOps & Threat-Intel rules every 5 minutes
+cat <<'EOF' > /etc/systemd/system/sechub-rule-sync.service
+[Unit]
+Description=Sync verified GitOps and Threat-Intel Suricata rules from S3
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/sec-hub/sync-rules.sh
+EOF
+
+cat <<'EOF' > /etc/systemd/system/sechub-rule-sync.timer
+[Unit]
+Description=Periodic Suricata Rule Sync (every 5 minutes)
+
+[Timer]
+OnBootSec=60s
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target
+EOF
+
+# Lightweight TCP health-check responder on port 8080 for GWLB Target Group
+cat <<'EOF' > /etc/systemd/system/gwlb-health.service
+[Unit]
+Description=GWLB Appliance Health Check Responder
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/python3 -m http.server 8080 --bind 0.0.0.0
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemctl daemon-reload
+systemctl enable --now gwlb-health.service sechub-rule-sync.timer

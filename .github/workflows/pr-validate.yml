@@ -1,0 +1,112 @@
+name: GitOps PR Validation & Policy Gate
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  rust-and-rule-pipeline:
+    name: Rust Tests, Rule Compiler & Threat-Intel Dry-Run
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Run Cargo fmt check
+        run: cargo fmt --all -- --check
+
+      - name: Run Cargo clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run Rust workspace unit tests
+        run: cargo test --workspace
+
+      - name: Compile Staging & Prod Firewall Rules
+        run: |
+          cargo run --release -p rule-compiler -- compile \
+            --rules-dir rules \
+            --env-file rules/environments/staging.yaml \
+            --out-dir dist/staging-rules \
+            --strict-warnings
+          cargo run --release -p rule-compiler -- compile \
+            --rules-dir rules \
+            --env-file rules/environments/prod.yaml \
+            --out-dir dist/prod-rules \
+            --strict-warnings
+
+      - name: Run Threat-Intel Sync Dry-Run (Fixtures)
+        run: |
+          cargo run --release -p threat-intel -- sync \
+            --feeds rules/threat-intel/feeds.yaml \
+            --safelist rules/threat-intel/safelist.yaml \
+            --out-dir dist/threat-intel \
+            --environment prod
+
+      - name: Upload compiled rule artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: compiled-rules
+          path: dist/
+
+  opa-policy-gate:
+    name: OPA / Conftest Regulated Policy Gate
+    needs: rust-and-rule-pipeline
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: compiled-rules
+          path: dist/
+
+      - name: Setup OPA
+        uses: open-policy-agent/setup-opa@v2
+        with:
+          version: latest
+
+      - name: Run OPA Rego Unit Tests
+        run: opa test policies/opa/ -v
+
+      - name: Evaluate Prod Firewall Rules against Regulated Policy Gate
+        run: |
+          opa eval --fail-defined \
+            -i dist/prod-rules/compiled-rules.json \
+            -d policies/opa/firewall_rules.rego \
+            'data.seclub.firewall_rules.deny[_]'
+
+  terraform-validate-and-scan:
+    name: Terraform Validate & Checkov Security Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+
+      - name: Terraform Format Check
+        run: terraform fmt -check -recursive infra/
+
+      - name: Terraform Validate (Prod & Staging)
+        run: |
+          for env in prod staging; do
+            terraform -chdir=infra/environments/$env init -backend=false
+            terraform -chdir=infra/environments/$env validate
+          done
+
+      - name: Checkov IaC Compliance Scan
+        uses: bridgecrewio/checkov-action@v12
+        with:
+          directory: infra/
+          framework: terraform
+          soft_fail: false

@@ -1,0 +1,6 @@
+# Mandatory two-team review for regulated firewall rules, policies, and IaC
+/rules/                 @security-architecture @netops-team
+/policies/opa/          @security-architecture
+/infra/                 @netops-team @security-architecture
+/crates/                @security-platform-eng
+/.github/workflows/     @security-architecture @devsecops-team

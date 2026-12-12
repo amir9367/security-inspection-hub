@@ -1,0 +1,33 @@
+api_version: sec-hub.io/v1
+description: Anti-lockout safelist protecting RFC1918, cloud metadata, DNS, and organization-owned ranges from automated threat-intel blocking.
+protected_cidrs:
+  - cidr: "10.0.0.0/8"
+    reason: "RFC1918 Private Enterprise & VPC Address Space"
+  - cidr: "172.16.0.0/12"
+    reason: "RFC1918 Private Address Space"
+  - cidr: "192.168.0.0/16"
+    reason: "RFC1918 Private Address Space"
+  - cidr: "169.254.0.0/16"
+    reason: "Link-Local & AWS EC2 IMDSv2 Metadata Service"
+  - cidr: "127.0.0.0/8"
+    reason: "Loopback Interface"
+  - cidr: "100.64.0.0/10"
+    reason: "CGNAT / Shared Address Space"
+  - cidr: "198.51.100.0/24"
+    reason: "Organization Corporate Egress NAT Block"
+  - cidr: "203.0.113.0/24"
+    reason: "Trusted Regulated Clearinghouse Partner Network"
+  - cidr: "1.1.1.1/32"
+    reason: "Critical Public DNS Resolver"
+  - cidr: "8.8.8.8/32"
+    reason: "Critical Public DNS Resolver"
+
+protected_domains:
+  - domain: "amazonaws.com"
+    reason: "AWS Control Plane & Regional APIs"
+  - domain: "stripe.com"
+    reason: "Approved Payment Processor"
+  - domain: "regulated-app.example"
+    reason: "Organization Production Domain"
+  - domain: "github.com"
+    reason: "GitOps Source Control Platform"

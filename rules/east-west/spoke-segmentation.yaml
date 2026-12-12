@@ -1,0 +1,106 @@
+api_version: sec-hub.io/v1
+policy_set: east-west-spoke-segmentation
+description: Zero-trust inter-spoke segmentation enforcing strict CDE isolation and explicit service allowlists.
+direction: east-west
+sid_namespace_base: 1000000
+capacity_budget: 500
+rules:
+  - id: EW-001
+    action: pass
+    protocol: tls
+    source: "$SPOKE_APP"
+    source_port: any
+    destination: "$SPOKE_CDE"
+    destination_port: "443"
+    tls_sni:
+      - "payments-api.cde.internal"
+      - "tokenizer.cde.internal"
+    log: true
+    metadata:
+      change_ticket: SEC-1001
+      owner: payments-platform-security
+      justification: Allow authenticated mTLS API calls from Application spoke to CDE payment gateway.
+      compliance_controls:
+        - PCI-DSS-1.3.1
+        - NIST-SC-7
+
+  - id: EW-002
+    action: pass
+    protocol: tcp
+    source: "$SPOKE_CDE"
+    source_port: any
+    destination: "$SIEM_COLLECTOR"
+    destination_port: "6514"
+    log: true
+    metadata:
+      change_ticket: SEC-1002
+      owner: secops-logging
+      justification: Permit TLS-encrypted syslog forwarding from CDE workloads to centralized SIEM collector.
+      compliance_controls:
+        - PCI-DSS-10.2
+        - NIST-AU-9
+
+  - id: EW-003
+    action: pass
+    protocol: udp
+    source: "$SPOKE_APP"
+    source_port: any
+    destination: "$INTERNAL_DNS"
+    destination_port: "53"
+    log: true
+    metadata:
+      change_ticket: SEC-1003
+      owner: core-networking
+      justification: Allow internal DNS resolution from Application spoke to Shared Services DNS resolver.
+      compliance_controls:
+        - NIST-SC-7
+
+  - id: EW-004
+    action: pass
+    protocol: tls
+    source: "$SPOKE_CDE"
+    source_port: any
+    destination: "$INTERNAL_KMS_PROXY"
+    destination_port: "443"
+    tls_sni:
+      - "kms.shared.internal"
+    log: true
+    metadata:
+      change_ticket: SEC-1004
+      owner: crypto-engineering
+      justification: Permit CDE workloads to reach internal KMS envelope encryption proxy over TLS.
+      compliance_controls:
+        - PCI-DSS-3.5
+        - NIST-SC-12
+
+  - id: EW-005
+    action: drop
+    protocol: tcp
+    source: "$SPOKE_APP"
+    source_port: any
+    destination: "$SPOKE_CDE"
+    destination_port: "22"
+    log: true
+    metadata:
+      change_ticket: SEC-1005
+      owner: security-architecture
+      justification: Explicitly block and alert on lateral SSH attempts toward CDE spoke.
+      compliance_controls:
+        - PCI-DSS-1.4.1
+        - NIST-AC-4
+
+  - id: EW-999
+    action: drop
+    protocol: ip
+    source: any
+    source_port: any
+    destination: any
+    destination_port: any
+    log: true
+    metadata:
+      change_ticket: SEC-1000
+      owner: security-architecture
+      justification: Mandatory fail-closed default deny for all unapproved east-west traffic.
+      compliance_controls:
+        - NIST-SC-7(5)
+        - PCI-DSS-1.2.1

@@ -1,0 +1,36 @@
+api_version: sec-hub.io/v1
+sid_namespace_base: 9000000
+max_ip_rules: 2000
+max_domain_rules: 1000
+circuit_breaker:
+  min_total_indicators: 5
+  max_surge_percent: 60.0
+  max_drop_percent: 70.0
+feeds:
+  - name: spamhaus-drop
+    kind: spamhaus_drop
+    source: "rules/threat-intel/fixtures/spamhaus_drop.txt"
+    confidence: 95
+    enabled: true
+    description: "Spamhaus Don't Route Or Peer (DROP) hijacked netblocks"
+
+  - name: abusech-feodo-c2
+    kind: plain_ip_list
+    source: "rules/threat-intel/fixtures/feodo_c2_ips.txt"
+    confidence: 98
+    enabled: true
+    description: "Abuse.ch Feodo Tracker active botnet C2 IPv4 addresses"
+
+  - name: stix-taxii-cisa
+    kind: stix2_bundle
+    source: "rules/threat-intel/fixtures/stix_cisa_iocs.json"
+    confidence: 90
+    enabled: true
+    description: "STIX 2.1 bundle of high-confidence malicious IPs and C2 domains"
+
+  - name: abusech-urlhaus-domains
+    kind: plain_domain_list
+    source: "rules/threat-intel/fixtures/urlhaus_domains.txt"
+    confidence: 92
+    enabled: true
+    description: "Abuse.ch URLhaus active malware distribution domains"

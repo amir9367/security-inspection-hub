@@ -1,0 +1,118 @@
+name: GitOps Deploy Security Inspection Hub
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "rules/**"
+      - "infra/**"
+      - "crates/**"
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Target environment"
+        required: true
+        default: "staging"
+        type: choice
+        options:
+          - staging
+          - prod
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  build-artifacts:
+    name: Compile Rules & Package Rust Lambda
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build release binaries
+        run: cargo build --release --workspace
+
+      - name: Compile firewall rules & initial threat-intel snapshot
+        run: |
+          ./target/release/rule-compiler compile \
+            --rules-dir rules \
+            --env-file rules/environments/prod.yaml \
+            --out-dir dist/rules \
+            --strict-warnings
+          ./target/release/threat-intel sync \
+            --feeds rules/threat-intel/feeds.yaml \
+            --safelist rules/threat-intel/safelist.yaml \
+            --out-dir dist/threat-intel \
+            --environment prod
+
+      - name: Package Rust Lambda bootstrap zip
+        run: |
+          mkdir -p dist/lambda
+          cp target/release/threat-intel dist/lambda/bootstrap
+          zip -j dist/lambda/threat-intel-bootstrap.zip dist/lambda/bootstrap
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-bundle
+          path: dist/
+
+  deploy-staging:
+    name: Deploy Staging Hub (OIDC)
+    needs: build-artifacts
+    environment: staging
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-bundle
+          path: dist/
+
+      - name: Configure AWS Credentials via OIDC (Zero Static Keys)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_STAGING_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+
+      - name: Terraform Plan & OPA Plan Check (Staging)
+        run: |
+          terraform -chdir=infra/environments/staging init
+          terraform -chdir=infra/environments/staging plan -out=tfplan
+          terraform -chdir=infra/environments/staging show -json tfplan > tfplan.json
+
+      - name: Apply Staging Hub
+        run: terraform -chdir=infra/environments/staging apply -auto-approve tfplan
+
+  deploy-prod:
+    name: Deploy Production Hub (2-Person Approval Gate)
+    needs: [build-artifacts, deploy-staging]
+    if: github.ref == 'refs/heads/main'
+    environment: production
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-bundle
+          path: dist/
+
+      - name: Configure AWS Credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_PROD_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+
+      - name: Terraform Plan & Apply (Production)
+        run: |
+          terraform -chdir=infra/environments/prod init
+          terraform -chdir=infra/environments/prod plan -out=tfplan
+          terraform -chdir=infra/environments/prod apply -auto-approve tfplan

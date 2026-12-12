@@ -1,0 +1,96 @@
+api_version: sec-hub.io/v1
+policy_set: north-south-egress-controls
+description: Strict default-deny outbound egress controls allowing only approved TLS SNI domains and partner CIDRs.
+direction: north-south-egress
+sid_namespace_base: 2000000
+capacity_budget: 500
+rules:
+  - id: EG-001
+    action: pass
+    protocol: tls
+    source: "$SPOKE_APP"
+    source_port: any
+    destination: any
+    destination_port: "443"
+    tls_sni:
+      - "api.stripe.com"
+      - "sts.us-east-1.amazonaws.com"
+      - "kms.us-east-1.amazonaws.com"
+    log: true
+    metadata:
+      change_ticket: CHG-2001
+      owner: payments-platform-security
+      justification: Allow Application spoke outbound HTTPS strictly to approved payment and AWS control endpoints.
+      compliance_controls:
+        - NIST-SC-7(5)
+        - SOC2-CC6.6
+
+  - id: EG-002
+    action: pass
+    protocol: tls
+    source: "$SPOKE_SHARED"
+    source_port: any
+    destination: any
+    destination_port: "443"
+    tls_sni:
+      - "github.com"
+      - "index.crates.io"
+      - "static.crates.io"
+    log: true
+    metadata:
+      change_ticket: CHG-2002
+      owner: devsecops-platform
+      justification: Permit Shared Services CI runners to pull verified packages from approved HTTPS registries.
+      compliance_controls:
+        - NIST-CM-7
+        - SOC2-CC6.6
+
+  - id: EG-003
+    action: pass
+    protocol: tls
+    source: "$SPOKE_CDE"
+    source_port: any
+    destination: "$TRUSTED_PARTNER_NET"
+    destination_port: "443"
+    tls_sni:
+      - "clearinghouse.partner.example"
+    log: true
+    metadata:
+      change_ticket: CAB-2003
+      owner: payments-platform-security
+      justification: Permit CDE batch settlement strictly to vetted clearinghouse IP block and SNI.
+      compliance_controls:
+        - PCI-DSS-1.3.2
+        - NIST-SC-7
+
+  - id: EG-004
+    action: drop
+    protocol: tcp
+    source: any
+    source_port: any
+    destination: any
+    destination_port: "80"
+    log: true
+    metadata:
+      change_ticket: SEC-2004
+      owner: security-architecture
+      justification: Block cleartext outbound HTTP traffic across all regulated spokes.
+      compliance_controls:
+        - PCI-DSS-4.2.1
+        - NIST-SC-8
+
+  - id: EG-999
+    action: drop
+    protocol: ip
+    source: any
+    source_port: any
+    destination: any
+    destination_port: any
+    log: true
+    metadata:
+      change_ticket: SEC-2000
+      owner: security-architecture
+      justification: Mandatory default-deny for all unapproved outbound internet traffic.
+      compliance_controls:
+        - NIST-SC-7(5)
+        - PCI-DSS-1.2.1
