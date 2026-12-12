@@ -1,5 +1,6 @@
 environment: staging
 aliases:
+  SPOKE_SUPERNET: "10.0.0.0/8"
   SPOKE_CDE: "10.110.0.0/16"
   SPOKE_APP: "10.120.0.0/16"
   SPOKE_SHARED: "10.130.0.0/16"

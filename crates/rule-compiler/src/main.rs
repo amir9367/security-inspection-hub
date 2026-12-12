@@ -8,7 +8,7 @@ use rule_compiler::compiler::{
     write_compile_outputs,
 };
 use rule_compiler::model::DiagnosticLevel;
-use rule_compiler::validator::validate_policy;
+use rule_compiler::validator::validate_policy_bundle;
 
 #[derive(Parser)]
 #[command(
@@ -70,38 +70,40 @@ fn main() {
                 }
             };
 
-            let mut error_count = 0usize;
-            let mut warn_count = 0usize;
+            let mut policies = Vec::with_capacity(files.len());
             for file in &files {
-                let policy = match load_policy_file(file) {
-                    Ok(p) => p,
+                match load_policy_file(file) {
+                    Ok(p) => policies.push(p),
                     Err(e) => {
                         eprintln!("ERROR: {e}");
                         process::exit(1);
                     }
-                };
-                for diag in validate_policy(&policy, &env, today) {
-                    match diag.level {
-                        DiagnosticLevel::Error => {
-                            error_count += 1;
-                            eprintln!(
-                                "[ERROR] [{}] ({} / {}): {}",
-                                diag.code,
-                                diag.policy_set,
-                                diag.rule_id.as_deref().unwrap_or("policy"),
-                                diag.message
-                            );
-                        }
-                        DiagnosticLevel::Warning => {
-                            warn_count += 1;
-                            eprintln!(
-                                "[WARN]  [{}] ({} / {}): {}",
-                                diag.code,
-                                diag.policy_set,
-                                diag.rule_id.as_deref().unwrap_or("policy"),
-                                diag.message
-                            );
-                        }
+                }
+            }
+
+            let mut error_count = 0usize;
+            let mut warn_count = 0usize;
+            for diag in validate_policy_bundle(&policies, &env, today) {
+                match diag.level {
+                    DiagnosticLevel::Error => {
+                        error_count += 1;
+                        eprintln!(
+                            "[ERROR] [{}] ({} / {}): {}",
+                            diag.code,
+                            diag.policy_set,
+                            diag.rule_id.as_deref().unwrap_or("policy"),
+                            diag.message
+                        );
+                    }
+                    DiagnosticLevel::Warning => {
+                        warn_count += 1;
+                        eprintln!(
+                            "[WARN]  [{}] ({} / {}): {}",
+                            diag.code,
+                            diag.policy_set,
+                            diag.rule_id.as_deref().unwrap_or("policy"),
+                            diag.message
+                        );
                     }
                 }
             }
@@ -171,17 +173,15 @@ fn main() {
                 }
                 Err(e) => {
                     eprintln!("Compilation FAILED: {e}");
-                    for p in &policies {
-                        for d in validate_policy(p, &env, today) {
-                            eprintln!(
-                                "[{:?}] [{}] ({} / {}): {}",
-                                d.level,
-                                d.code,
-                                d.policy_set,
-                                d.rule_id.as_deref().unwrap_or("policy"),
-                                d.message
-                            );
-                        }
+                    for d in validate_policy_bundle(&policies, &env, today) {
+                        eprintln!(
+                            "[{:?}] [{}] ({} / {}): {}",
+                            d.level,
+                            d.code,
+                            d.policy_set,
+                            d.rule_id.as_deref().unwrap_or("policy"),
+                            d.message
+                        );
                     }
                     process::exit(1);
                 }

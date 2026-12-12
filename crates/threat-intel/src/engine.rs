@@ -301,12 +301,12 @@ pub fn run_threat_intel_sync(
     ranked_domains.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
 
     // Each domain emits 2 Suricata rules (TLS SNI + DNS query); each IP emits 2 rules (egress + ingress).
-    let max_cidrs = (registry.max_ip_rules / 2).max(1);
+    let max_cidrs = registry.max_ip_rules / 2;
     if collapsed_cidrs.len() > max_cidrs {
         collapsed_cidrs.truncate(max_cidrs);
     }
 
-    let max_domains = (registry.max_domain_rules / 2).max(1);
+    let max_domains = registry.max_domain_rules / 2;
     if ranked_domains.len() > max_domains {
         ranked_domains.truncate(max_domains);
     }
@@ -367,13 +367,13 @@ pub fn run_threat_intel_sync(
         ));
 
         lines.push(format!(
-            "drop tls any any -> any any (msg:\"{msg_tls}\"; flow:to_server,established; tls.sni; content:\"{domain}\"; dotprefix; endswith; nocase; classtype:trojan-activity; sid:{next_sid}; rev:1;)"
+            "drop tls any any -> any any (msg:\"{msg_tls}\"; flow:to_server,established; tls.sni; dotprefix; content:\".{domain}\"; endswith; nocase; classtype:trojan-activity; sid:{next_sid}; rev:1;)"
         ));
         next_sid += 1;
         emitted_rules += 1;
 
         lines.push(format!(
-            "drop dns any any -> any 53 (msg:\"{msg_dns}\"; dns.query; content:\"{domain}\"; endswith; nocase; classtype:trojan-activity; sid:{next_sid}; rev:1;)"
+            "drop dns any any -> any 53 (msg:\"{msg_dns}\"; dns.query; dotprefix; content:\".{domain}\"; endswith; nocase; classtype:trojan-activity; sid:{next_sid}; rev:1;)"
         ));
         next_sid += 1;
         emitted_rules += 1;

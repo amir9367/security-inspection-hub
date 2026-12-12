@@ -92,15 +92,15 @@ rules:
   - id: EW-999
     action: drop
     protocol: ip
-    source: any
+    source: "$SPOKE_SUPERNET"
     source_port: any
-    destination: any
+    destination: "$SPOKE_SUPERNET"
     destination_port: any
     log: true
     metadata:
       change_ticket: SEC-1000
       owner: security-architecture
-      justification: Mandatory fail-closed default deny for all unapproved east-west traffic.
+      justification: Mandatory fail-closed default deny for all unapproved east-west inter-spoke traffic.
       compliance_controls:
         - NIST-SC-7(5)
         - PCI-DSS-1.2.1

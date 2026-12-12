@@ -11,10 +11,10 @@ use hub_common::{
 use thiserror::Error;
 
 use crate::model::{
-    Diagnostic, DiagnosticLevel, EnvironmentConfig, FirewallRule, NormalizedPolicyBundle,
-    NormalizedPolicySet, NormalizedRule, PolicyFile, Protocol,
+    Diagnostic, DiagnosticLevel, Direction, EnvironmentConfig, FirewallRule,
+    NormalizedPolicyBundle, NormalizedPolicySet, NormalizedRule, PolicyFile, Protocol,
 };
-use crate::validator::{resolve_endpoint, validate_policy};
+use crate::validator::{resolve_endpoint, validate_policy_bundle};
 
 #[derive(Debug, Error)]
 pub enum CompilerError {
@@ -158,20 +158,28 @@ fn emit_suricata_lines_for_rule(
             let mut opts: Vec<String> = Vec::new();
             opts.push(format!("msg:\"{msg}\""));
 
-            if matches!(
-                rule.protocol,
-                Protocol::Tcp | Protocol::Tls | Protocol::Http
-            ) {
+            let has_custom_flow = rule
+                .suricata_options
+                .iter()
+                .any(|opt| opt.trim().to_ascii_lowercase().starts_with("flow:"));
+            if !has_custom_flow
+                && matches!(
+                    rule.protocol,
+                    Protocol::Tcp | Protocol::Tls | Protocol::Http
+                )
+            {
                 opts.push("flow:to_server,established".to_string());
             }
 
             if let Some(s) = sni {
                 opts.push(format!(
-                    "tls.sni; content:\"{s}\"; dotprefix; endswith; nocase"
+                    "tls.sni; dotprefix; content:\".{s}\"; endswith; nocase"
                 ));
             }
             if let Some(h) = host {
-                opts.push(format!("http.host; content:\"{h}\"; endswith; nocase"));
+                opts.push(format!(
+                    "http.host; dotprefix; content:\".{h}\"; endswith; nocase"
+                ));
             }
             for custom in &rule.suricata_options {
                 opts.push(custom.trim().trim_end_matches(';').to_string());
@@ -213,10 +221,7 @@ pub fn compile_policies(
     reference_date: NaiveDate,
     strict_warnings: bool,
 ) -> Result<CompileResult, CompilerError> {
-    let mut all_diagnostics = Vec::new();
-    for p in policies {
-        all_diagnostics.extend(validate_policy(p, env, reference_date));
-    }
+    let all_diagnostics = validate_policy_bundle(policies, env, reference_date);
 
     let error_count = all_diagnostics
         .iter()
@@ -402,8 +407,17 @@ pub fn write_compile_outputs(result: &CompileResult, out_dir: &Path) -> Result<(
         source,
     })?;
 
+    // Write per-policy artifacts and assemble combined-gitops.rules in STRICT_ORDER priority:
+    // Priority 20: North-South Ingress -> Priority 30: East-West -> Priority 40: North-South Egress
+    let mut ordered: Vec<&CompiledPolicyOutput> = result.policies.iter().collect();
+    ordered.sort_by_key(|p| match p.normalized.direction {
+        Direction::NorthSouthIngress => 1u8,
+        Direction::EastWest => 2u8,
+        Direction::NorthSouthEgress => 3u8,
+    });
+
     let mut combined_suricata = String::new();
-    for p in &result.policies {
+    for p in &ordered {
         let suricata_path = out_dir.join(format!("{}.rules", p.policy_set));
         fs::write(&suricata_path, &p.suricata_rules).map_err(|source| CompilerError::Io {
             path: suricata_path.display().to_string(),

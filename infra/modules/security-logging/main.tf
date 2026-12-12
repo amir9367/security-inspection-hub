@@ -52,6 +52,9 @@ resource "aws_kms_alias" "audit" {
 }
 
 resource "aws_s3_bucket" "audit_logs" {
+  #checkov:skip=CKV_AWS_18:This bucket is the central WORM audit log sink and cannot self-log without recursion
+  #checkov:skip=CKV_AWS_144:Cross-region replication is an optional multi-region DR add-on
+  #checkov:skip=CKV2_AWS_62:Audit bucket uses CloudWatch metric filters and SIEM pull rather than S3 event notifications
   bucket              = "${var.name_prefix}-audit-logs-${data.aws_caller_identity.current.account_id}"
   object_lock_enabled = true
 
@@ -106,6 +109,12 @@ resource "aws_s3_bucket_lifecycle_configuration" "audit_logs" {
     id     = "regulated-7y-archive"
     status = "Enabled"
 
+    filter {}
+
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 7
+    }
+
     transition {
       days          = 90
       storage_class = "STANDARD_IA"
@@ -144,6 +153,20 @@ resource "aws_s3_bucket_policy" "audit_logs_tls_only" {
         }
       },
       {
+        Sid    = "AllowLogDeliveryAclCheck"
+        Effect = "Allow"
+        Principal = {
+          Service = "delivery.logs.amazonaws.com"
+        }
+        Action   = "s3:GetBucketAcl"
+        Resource = aws_s3_bucket.audit_logs.arn
+        Condition = {
+          StringEquals = {
+            "aws:SourceAccount" = data.aws_caller_identity.current.account_id
+          }
+        }
+      },
+      {
         Sid    = "AllowLogDeliveryWrite"
         Effect = "Allow"
         Principal = {
@@ -153,7 +176,8 @@ resource "aws_s3_bucket_policy" "audit_logs_tls_only" {
         Resource = "${aws_s3_bucket.audit_logs.arn}/*"
         Condition = {
           StringEquals = {
-            "s3:x-amz-acl" = "bucket-owner-full-control"
+            "s3:x-amz-acl"      = "bucket-owner-full-control"
+            "aws:SourceAccount" = data.aws_caller_identity.current.account_id
           }
         }
       }

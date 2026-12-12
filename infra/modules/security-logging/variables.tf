@@ -22,7 +22,7 @@ variable "worm_retention_days" {
 
 variable "cloudwatch_retention_days" {
   type        = number
-  default     = 90
+  default     = 365
   description = "Hot retention window in CloudWatch Logs"
 }
 

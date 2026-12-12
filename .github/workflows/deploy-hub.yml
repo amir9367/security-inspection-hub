@@ -33,12 +33,17 @@ jobs:
       - name: Build release binaries
         run: cargo build --release --workspace
 
-      - name: Compile firewall rules & initial threat-intel snapshot
+      - name: Compile staging & prod firewall rules and initial threat-intel snapshot
         run: |
           ./target/release/rule-compiler compile \
             --rules-dir rules \
+            --env-file rules/environments/staging.yaml \
+            --out-dir dist/staging-rules \
+            --strict-warnings
+          ./target/release/rule-compiler compile \
+            --rules-dir rules \
             --env-file rules/environments/prod.yaml \
-            --out-dir dist/rules \
+            --out-dir dist/prod-rules \
             --strict-warnings
           ./target/release/threat-intel sync \
             --feeds rules/threat-intel/feeds.yaml \
@@ -60,59 +65,130 @@ jobs:
   deploy-staging:
     name: Deploy Staging Hub (OIDC)
     needs: build-artifacts
+    if: github.event_name != 'workflow_dispatch' || inputs.environment == 'staging'
     environment: staging
     runs-on: ubuntu-latest
     steps:
+      - name: Check AWS Staging OIDC Configuration
+        id: aws-check
+        env:
+          ROLE_ARN: ${{ secrets.AWS_STAGING_DEPLOY_ROLE_ARN }}
+        run: |
+          if [ -z "$ROLE_ARN" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Skipping staging AWS deployment: secret AWS_STAGING_DEPLOY_ROLE_ARN is not configured."
+            {
+              echo "### Staging Deployment Skipped"
+              echo "Configure the \`AWS_STAGING_DEPLOY_ROLE_ARN\` secret in the **staging** GitHub Environment to enable OIDC deployment."
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@v4
+        if: steps.aws-check.outputs.configured == 'true'
+
       - uses: actions/download-artifact@v4
+        if: steps.aws-check.outputs.configured == 'true'
         with:
           name: release-bundle
           path: dist/
 
       - name: Configure AWS Credentials via OIDC (Zero Static Keys)
+        if: steps.aws-check.outputs.configured == 'true'
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_STAGING_DEPLOY_ROLE_ARN }}
           aws-region: us-east-1
 
       - uses: hashicorp/setup-terraform@v3
+        if: steps.aws-check.outputs.configured == 'true'
         with:
           terraform_version: 1.9.8
 
+      - name: Setup OPA
+        if: steps.aws-check.outputs.configured == 'true'
+        uses: open-policy-agent/setup-opa@v2
+        with:
+          version: latest
+
       - name: Terraform Plan & OPA Plan Check (Staging)
+        if: steps.aws-check.outputs.configured == 'true'
         run: |
           terraform -chdir=infra/environments/staging init
           terraform -chdir=infra/environments/staging plan -out=tfplan
           terraform -chdir=infra/environments/staging show -json tfplan > tfplan.json
+          opa eval --fail-defined \
+            -i tfplan.json \
+            -d policies/opa/terraform_hub.rego \
+            'data.seclub.terraform_hub.deny[_]'
 
       - name: Apply Staging Hub
+        if: steps.aws-check.outputs.configured == 'true'
         run: terraform -chdir=infra/environments/staging apply -auto-approve tfplan
 
   deploy-prod:
     name: Deploy Production Hub (2-Person Approval Gate)
     needs: [build-artifacts, deploy-staging]
-    if: github.ref == 'refs/heads/main'
+    if: |
+      !failure() && !cancelled() && (
+        (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+        (github.event_name == 'workflow_dispatch' && inputs.environment == 'prod')
+      )
     environment: production
     runs-on: ubuntu-latest
     steps:
+      - name: Check AWS Production OIDC Configuration
+        id: aws-check
+        env:
+          ROLE_ARN: ${{ secrets.AWS_PROD_DEPLOY_ROLE_ARN }}
+        run: |
+          if [ -z "$ROLE_ARN" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Skipping production AWS deployment: secret AWS_PROD_DEPLOY_ROLE_ARN is not configured."
+            {
+              echo "### Production Deployment Skipped"
+              echo "Configure the \`AWS_PROD_DEPLOY_ROLE_ARN\` secret in the **production** GitHub Environment to enable OIDC deployment."
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@v4
+        if: steps.aws-check.outputs.configured == 'true'
+
       - uses: actions/download-artifact@v4
+        if: steps.aws-check.outputs.configured == 'true'
         with:
           name: release-bundle
           path: dist/
 
       - name: Configure AWS Credentials via OIDC
+        if: steps.aws-check.outputs.configured == 'true'
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_PROD_DEPLOY_ROLE_ARN }}
           aws-region: us-east-1
 
       - uses: hashicorp/setup-terraform@v3
+        if: steps.aws-check.outputs.configured == 'true'
         with:
           terraform_version: 1.9.8
 
-      - name: Terraform Plan & Apply (Production)
+      - name: Setup OPA
+        if: steps.aws-check.outputs.configured == 'true'
+        uses: open-policy-agent/setup-opa@v2
+        with:
+          version: latest
+
+      - name: Terraform Plan, OPA Gate & Apply (Production)
+        if: steps.aws-check.outputs.configured == 'true'
         run: |
           terraform -chdir=infra/environments/prod init
           terraform -chdir=infra/environments/prod plan -out=tfplan
+          terraform -chdir=infra/environments/prod show -json tfplan > tfplan.json
+          opa eval --fail-defined \
+            -i tfplan.json \
+            -d policies/opa/terraform_hub.rego \
+            'data.seclub.terraform_hub.deny[_]'
           terraform -chdir=infra/environments/prod apply -auto-approve tfplan

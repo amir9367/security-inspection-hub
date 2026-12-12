@@ -77,8 +77,12 @@ jobs:
       - name: Run OPA Rego Unit Tests
         run: opa test policies/opa/ -v
 
-      - name: Evaluate Prod Firewall Rules against Regulated Policy Gate
+      - name: Evaluate Staging & Prod Firewall Rules against Regulated Policy Gate
         run: |
+          opa eval --fail-defined \
+            -i dist/staging-rules/compiled-rules.json \
+            -d policies/opa/firewall_rules.rego \
+            'data.seclub.firewall_rules.deny[_]'
           opa eval --fail-defined \
             -i dist/prod-rules/compiled-rules.json \
             -d policies/opa/firewall_rules.rego \
@@ -86,9 +90,14 @@ jobs:
 
   terraform-validate-and-scan:
     name: Terraform Validate & Checkov Security Scan
+    needs: rust-and-rule-pipeline
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: compiled-rules
+          path: dist/
 
       - uses: hashicorp/setup-terraform@v3
         with:

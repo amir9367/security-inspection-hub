@@ -91,17 +91,17 @@ variable "spoke_shared_tgw_cidrs" {
 
 variable "east_west_rules_file" {
   type    = string
-  default = "../../../dist/rules/east-west-spoke-segmentation.rules"
+  default = "../../../dist/prod-rules/east-west-spoke-segmentation.rules"
 }
 
 variable "egress_rules_file" {
   type    = string
-  default = "../../../dist/rules/north-south-egress-controls.rules"
+  default = "../../../dist/prod-rules/north-south-egress-controls.rules"
 }
 
 variable "ingress_rules_file" {
   type    = string
-  default = "../../../dist/rules/north-south-ingress-controls.rules"
+  default = "../../../dist/prod-rules/north-south-ingress-controls.rules"
 }
 
 variable "threat_intel_rules_file" {

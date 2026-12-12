@@ -12,12 +12,20 @@ terraform {
 
 provider "aws" {
   region = var.aws_region
+
+  default_tags {
+    tags = {
+      Project     = "centralized-security-inspection-hub"
+      Environment = "staging"
+      ManagedBy   = "terraform-gitops"
+      Compliance  = "NIST-800-53-PCI-DSS-4.0-SOC2"
+    }
+  }
 }
 
 module "hub" {
-  source = "../prod"
+  source = "../../modules/inspection-hub"
 
-  aws_region                 = var.aws_region
   environment                = "staging"
   inspection_engine          = var.inspection_engine
   availability_zones         = ["us-east-1a", "us-east-1b"]
@@ -38,7 +46,14 @@ module "hub" {
   spoke_shared_workload_cidrs = ["10.130.10.0/24", "10.130.11.0/24"]
   spoke_shared_tgw_cidrs      = ["10.130.1.0/28", "10.130.1.16/28"]
 
-  worm_retention_mode = "GOVERNANCE"
-  worm_retention_days = 30
-  delete_protection   = false
+  east_west_rules_string            = file(var.east_west_rules_file)
+  egress_rules_string               = file(var.egress_rules_file)
+  ingress_rules_string              = file(var.ingress_rules_file)
+  initial_threat_intel_rules_string = file(var.threat_intel_rules_file)
+  threat_intel_lambda_zip           = var.threat_intel_lambda_zip
+
+  worm_retention_mode       = "GOVERNANCE"
+  worm_retention_days       = 30
+  cloudwatch_retention_days = 365
+  delete_protection         = false
 }

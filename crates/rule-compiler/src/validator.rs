@@ -4,7 +4,9 @@ use chrono::NaiveDate;
 use hub_common::{normalize_domain, Ipv4Cidr};
 use regex::Regex;
 
-use crate::model::{Diagnostic, EnvironmentConfig, FirewallRule, PolicyFile, Protocol, RuleAction};
+use crate::model::{
+    Diagnostic, Direction, EnvironmentConfig, FirewallRule, PolicyFile, Protocol, RuleAction,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EndpointMatch {
@@ -146,12 +148,13 @@ pub fn validate_policy(
     let mut seen_ids = HashSet::new();
     let mut total_capacity = 0usize;
 
-    // Track prior rules for shadow detection: (id, action, protocol, src, dst, dst_port, has_l7_filter)
+    // Track prior terminating rules for shadow detection:
+    // (id, protocol, src, src_port, dst, dst_port, has_l7_filter)
     let mut prior_rules: Vec<(
         String,
-        RuleAction,
         Protocol,
         EndpointMatch,
+        String,
         EndpointMatch,
         String,
         bool,
@@ -359,19 +362,23 @@ pub fn validate_policy(
             }
         }
 
-        // Shadowing check against prior rules (excluding terminal default-deny itself)
+        // Shadowing check against prior terminating rules (excluding terminal default-deny itself).
+        // Note: `alert` rules do not terminate evaluation in Suricata STRICT_ORDER.
         if !is_last {
             if let (Some(sm), Some(dm)) = (src_match, dst_match) {
-                for (prev_id, _prev_action, prev_proto, prev_src, prev_dst, prev_dport, prev_l7) in
+                for (prev_id, prev_proto, prev_src, prev_sport, prev_dst, prev_dport, prev_l7) in
                     &prior_rules
                 {
-                    let port_covers = prev_dport.eq_ignore_ascii_case("any")
+                    let sport_covers =
+                        prev_sport.eq_ignore_ascii_case("any") || prev_sport == &rule.source_port;
+                    let dport_covers = prev_dport.eq_ignore_ascii_case("any")
                         || prev_dport == &rule.destination_port;
                     if !prev_l7
                         && prev_proto.covers(rule.protocol)
                         && prev_src.covers(&sm)
+                        && sport_covers
                         && prev_dst.covers(&dm)
-                        && port_covers
+                        && dport_covers
                     {
                         diagnostics.push(Diagnostic::warning(
                             pset,
@@ -384,15 +391,17 @@ pub fn validate_policy(
                         ));
                     }
                 }
-                prior_rules.push((
-                    rule.id.clone(),
-                    rule.action,
-                    rule.protocol,
-                    sm,
-                    dm,
-                    rule.destination_port.clone(),
-                    has_l7_filter,
-                ));
+                if rule.action != RuleAction::Alert {
+                    prior_rules.push((
+                        rule.id.clone(),
+                        rule.protocol,
+                        sm,
+                        rule.source_port.clone(),
+                        dm,
+                        rule.destination_port.clone(),
+                        has_l7_filter,
+                    ));
+                }
             }
         }
 
@@ -401,20 +410,28 @@ pub fn validate_policy(
 
     // Mandatory terminal fail-closed default-deny rule
     if let Some(last) = policy.rules.last() {
-        let is_default_deny = matches!(last.action, RuleAction::Drop | RuleAction::Reject)
+        let is_ip_any_port_deny = matches!(last.action, RuleAction::Drop | RuleAction::Reject)
             && last.protocol == Protocol::Ip
-            && last.source.trim().eq_ignore_ascii_case("any")
-            && last.destination.trim().eq_ignore_ascii_case("any")
+            && last.source_port.trim().eq_ignore_ascii_case("any")
             && last.destination_port.trim().eq_ignore_ascii_case("any")
             && last.tls_sni.is_empty()
-            && last.http_host.is_empty();
+            && last.http_host.is_empty()
+            && last.suricata_options.is_empty();
 
-        if !is_default_deny {
+        let is_global_any_any = last.source.trim().eq_ignore_ascii_case("any")
+            && last.destination.trim().eq_ignore_ascii_case("any");
+
+        let is_valid_terminal = match policy.direction {
+            Direction::NorthSouthEgress => is_ip_any_port_deny && is_global_any_any,
+            Direction::EastWest | Direction::NorthSouthIngress => is_ip_any_port_deny,
+        };
+
+        if !is_valid_terminal {
             diagnostics.push(Diagnostic::error(
                 pset,
                 Some(last.id.clone()),
                 "MISSING_TERMINAL_DEFAULT_DENY",
-                "last rule in every policy set must be a fail-closed default-deny (action: drop/reject, protocol: ip, any -> any)",
+                "last rule in every policy set must be a fail-closed default-deny (action: drop/reject, protocol: ip, any ports, no L7 filters; north-south-egress requires any -> any)",
             ));
         }
     }
@@ -430,6 +447,81 @@ pub fn validate_policy(
                 total_capacity, policy.capacity_budget
             ),
         ));
+    }
+
+    diagnostics
+}
+
+/// Validates a full set of policies including cross-policy invariants:
+/// unique policy_set names, non-overlapping SID ranges, and STRICT_ORDER blackhole protection.
+pub fn validate_policy_bundle(
+    policies: &[PolicyFile],
+    env: &EnvironmentConfig,
+    reference_date: NaiveDate,
+) -> Vec<Diagnostic> {
+    let mut diagnostics = Vec::new();
+    let mut seen_sets = HashSet::new();
+    let mut sid_ranges: Vec<(String, u64, u64)> = Vec::new();
+
+    for policy in policies {
+        diagnostics.extend(validate_policy(policy, env, reference_date));
+
+        if !seen_sets.insert(policy.policy_set.clone()) {
+            diagnostics.push(Diagnostic::error(
+                &policy.policy_set,
+                None,
+                "DUPLICATE_POLICY_SET",
+                format!("duplicate policy_set '{}'", policy.policy_set),
+            ));
+        }
+
+        let emitted: usize = policy.rules.iter().map(estimated_rule_capacity).sum();
+        if emitted > 0 {
+            let start = policy.sid_namespace_base + 1;
+            let end = policy.sid_namespace_base + emitted as u64;
+            for (other_set, other_start, other_end) in &sid_ranges {
+                if start <= *other_end && *other_start <= end {
+                    diagnostics.push(Diagnostic::error(
+                        &policy.policy_set,
+                        None,
+                        "SID_NAMESPACE_OVERLAP",
+                        format!(
+                            "SID range {start}..={end} overlaps with policy set '{other_set}' ({other_start}..={other_end})"
+                        ),
+                    ));
+                }
+            }
+            sid_ranges.push((policy.policy_set.clone(), start, end));
+        }
+
+        // Prevent STRICT_ORDER blackholing in multi-group deployments:
+        // Priority 20 (ingress) and Priority 30 (east-west) must scope their terminal deny
+        // so Priority 40 (egress) rules remain reachable.
+        if policies.len() > 1
+            && matches!(
+                policy.direction,
+                Direction::NorthSouthIngress | Direction::EastWest
+            )
+        {
+            if let Some(last) = policy.rules.last() {
+                let is_unscoped_drop = matches!(last.action, RuleAction::Drop | RuleAction::Reject)
+                    && last.protocol == Protocol::Ip
+                    && last.source.trim().eq_ignore_ascii_case("any")
+                    && last.source_port.trim().eq_ignore_ascii_case("any")
+                    && last.destination.trim().eq_ignore_ascii_case("any")
+                    && last.destination_port.trim().eq_ignore_ascii_case("any")
+                    && last.tls_sni.is_empty()
+                    && last.http_host.is_empty();
+                if is_unscoped_drop {
+                    diagnostics.push(Diagnostic::error(
+                        &policy.policy_set,
+                        Some(last.id.clone()),
+                        "STRICT_ORDER_BLACKHOLE",
+                        "non-final STRICT_ORDER policy group cannot end with unscoped any -> any drop (scope to directional CIDR so downstream rule groups remain reachable)",
+                    ));
+                }
+            }
+        }
     }
 
     diagnostics

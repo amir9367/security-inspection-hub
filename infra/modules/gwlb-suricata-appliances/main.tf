@@ -39,6 +39,7 @@ resource "aws_vpc_security_group_ingress_rule" "health_check" {
 }
 
 resource "aws_vpc_security_group_egress_rule" "all_outbound" {
+  #checkov:skip=CKV_AWS_382:GWLB Suricata appliances require outbound GENEVE return traffic and HTTPS to AWS SSM/S3 endpoints
   security_group_id = aws_security_group.suricata_appliance.id
   cidr_ipv4         = "0.0.0.0/0"
   ip_protocol       = "-1"
@@ -138,9 +139,12 @@ resource "aws_launch_template" "suricata" {
 }
 
 resource "aws_lb" "gwlb" {
+  #checkov:skip=CKV_AWS_91:AWS Gateway Load Balancer does not support ELB access logs; traffic is audited via VPC Flow Logs and Suricata alerts
+  #checkov:skip=CKV_AWS_150:Deletion protection is enabled by default and in production; intentionally configurable for ephemeral staging
   name                             = substr("${var.name_prefix}-gwlb", 0, 32)
   load_balancer_type               = "gateway"
   enable_cross_zone_load_balancing = true
+  enable_deletion_protection       = var.delete_protection
   subnets                          = values(var.inspection_subnet_ids_by_az)
 
   tags = merge(var.tags, {
@@ -193,6 +197,18 @@ resource "aws_autoscaling_group" "suricata" {
     strategy = "Rolling"
     preferences {
       min_healthy_percentage = 50
+    }
+  }
+
+  dynamic "tag" {
+    for_each = merge(var.tags, {
+      Name = "${var.name_prefix}-suricata-ips"
+      Role = "automated-firewall-appliance"
+    })
+    content {
+      key                 = tag.key
+      value               = tag.value
+      propagate_at_launch = true
     }
   }
 }

@@ -121,6 +121,12 @@ mod tests {
         assert_eq!(out.manifest.suppressed_by_safelist.len(), 3);
         assert_eq!(out.manifest.emitted_suricata_rules, 6); // 2 IPs * 2 + 1 domain * 2
         assert!(out.suricata_rules.contains("sid:9000001;"));
+        assert!(out
+            .suricata_rules
+            .contains("tls.sni; dotprefix; content:\".bad-c2.invalid\"; endswith; nocase;"));
+        assert!(out
+            .suricata_rules
+            .contains("dns.query; dotprefix; content:\".bad-c2.invalid\"; endswith; nocase;"));
         assert!(!out.suricata_rules.contains("10.10.0.0/16"));
         assert!(!out.suricata_rules.contains("amazonaws.com"));
     }

@@ -17,19 +17,59 @@ jobs:
       matrix:
         environment: [staging, prod]
     steps:
+      - name: Check AWS Drift Audit OIDC Configuration
+        id: aws-check
+        env:
+          ROLE_ARN: ${{ secrets.AWS_DRIFT_AUDIT_ROLE_ARN }}
+        run: |
+          if [ -z "$ROLE_ARN" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Skipping drift detection for ${{ matrix.environment }}: secret AWS_DRIFT_AUDIT_ROLE_ARN is not configured."
+            {
+              echo "### Drift Detection Skipped (${{ matrix.environment }})"
+              echo "Configure the \`AWS_DRIFT_AUDIT_ROLE_ARN\` repository secret to enable scheduled live AWS drift checks."
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@v4
+        if: steps.aws-check.outputs.configured == 'true'
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.aws-check.outputs.configured == 'true'
+
+      - name: Compile Rules & Threat-Intel Snapshot for Drift Plan
+        if: steps.aws-check.outputs.configured == 'true'
+        run: |
+          cargo run --release -p rule-compiler -- compile \
+            --rules-dir rules \
+            --env-file rules/environments/${{ matrix.environment }}.yaml \
+            --out-dir dist/${{ matrix.environment }}-rules \
+            --strict-warnings
+          cargo run --release -p threat-intel -- sync \
+            --feeds rules/threat-intel/feeds.yaml \
+            --safelist rules/threat-intel/safelist.yaml \
+            --out-dir dist/threat-intel \
+            --environment ${{ matrix.environment }}
+          mkdir -p dist/lambda
+          cp target/release/threat-intel dist/lambda/bootstrap
+          zip -j dist/lambda/threat-intel-bootstrap.zip dist/lambda/bootstrap
 
       - name: Configure AWS Read-Only Audit Role via OIDC
+        if: steps.aws-check.outputs.configured == 'true'
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_DRIFT_AUDIT_ROLE_ARN }}
           aws-region: us-east-1
 
       - uses: hashicorp/setup-terraform@v3
+        if: steps.aws-check.outputs.configured == 'true'
         with:
           terraform_version: 1.9.8
 
       - name: Run Detailed Exitcode Plan (0=No Drift, 2=Drift Detected)
+        if: steps.aws-check.outputs.configured == 'true'
         run: |
           terraform -chdir=infra/environments/${{ matrix.environment }} init
           terraform -chdir=infra/environments/${{ matrix.environment }} plan -detailed-exitcode -no-color

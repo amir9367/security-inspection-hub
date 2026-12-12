@@ -151,6 +151,7 @@ resource "aws_networkfirewall_firewall_policy" "hub" {
 }
 
 resource "aws_networkfirewall_firewall" "hub" {
+  #checkov:skip=CKV_AWS_226:Deletion protection is enabled by default and in production; intentionally configurable for ephemeral staging
   name                              = "${var.name_prefix}-network-firewall"
   firewall_policy_arn               = aws_networkfirewall_firewall_policy.hub.arn
   vpc_id                            = var.vpc_id
@@ -194,12 +195,15 @@ resource "aws_networkfirewall_logging_configuration" "hub" {
       log_type             = "FLOW"
     }
 
-    log_destination_config {
-      log_destination = {
-        logGroup = var.tls_log_group_name
+    dynamic "log_destination_config" {
+      for_each = var.tls_inspection_configuration_arn != null ? [1] : []
+      content {
+        log_destination = {
+          logGroup = var.tls_log_group_name
+        }
+        log_destination_type = "CloudWatchLogs"
+        log_type             = "TLS"
       }
-      log_destination_type = "CloudWatchLogs"
-      log_type             = "TLS"
     }
   }
 }

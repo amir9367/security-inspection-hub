@@ -7,7 +7,13 @@ $RepoRoot = Split-Path -Parent $PSScriptRoot
 Push-Location $RepoRoot
 
 try {
-    Write-Host "=== 1. Running Rust Workspace Tests ===" -ForegroundColor Cyan
+    Write-Host "=== 1. Running Rust Formatting, Clippy & Unit Tests ===" -ForegroundColor Cyan
+    cargo fmt --all -- --check
+    if ($LASTEXITCODE -ne 0) { throw "cargo fmt failed" }
+
+    cargo clippy --workspace --all-targets -- -D warnings
+    if ($LASTEXITCODE -ne 0) { throw "cargo clippy failed" }
+
     cargo test --workspace
     if ($LASTEXITCODE -ne 0) { throw "cargo test failed" }
 

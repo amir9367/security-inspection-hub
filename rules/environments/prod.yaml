@@ -1,5 +1,6 @@
 environment: prod
 aliases:
+  SPOKE_SUPERNET: "10.0.0.0/8"
   SPOKE_CDE: "10.10.0.0/16"
   SPOKE_APP: "10.20.0.0/16"
   SPOKE_SHARED: "10.30.0.0/16"

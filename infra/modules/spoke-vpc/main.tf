@@ -8,6 +8,15 @@ resource "aws_vpc" "spoke" {
   })
 }
 
+# CIS AWS Benchmark / PCI-DSS: Restrict default VPC security group to zero ingress/egress
+resource "aws_default_security_group" "default" {
+  vpc_id = aws_vpc.spoke.id
+
+  tags = merge(var.tags, {
+    Name = "${var.name_prefix}-${var.spoke_name}-default-sg-restricted"
+  })
+}
+
 resource "aws_subnet" "workload" {
   for_each = { for idx, az in var.availability_zones : az => var.workload_subnet_cidrs[idx] }
 

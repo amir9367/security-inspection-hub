@@ -11,7 +11,7 @@ try {
     cargo run --quiet -p rule-compiler -- compile `
         --rules-dir rules `
         --env-file rules/environments/prod.yaml `
-        --out-dir dist/rules `
+        --out-dir dist/prod-rules `
         --strict-warnings
     if ($LASTEXITCODE -ne 0) { throw "rule-compiler failed" }
 
@@ -26,8 +26,8 @@ try {
     Write-Host "`n[Step 3/3] Inspecting Generated Artifacts..." -ForegroundColor Yellow
     Get-ChildItem dist -Recurse -File | Select-Object FullName, Length | Format-Table -AutoSize
 
-    Write-Host "`n--- Compiled Rule Summary (dist/rules/rule-summary.md) ---" -ForegroundColor Green
-    Get-Content dist/rules/rule-summary.md
+    Write-Host "`n--- Compiled Rule Summary (dist/prod-rules/rule-summary.md) ---" -ForegroundColor Green
+    Get-Content dist/prod-rules/rule-summary.md
 
     Write-Host "`n--- Threat-Intel Safelist Suppressions (from dist/threat-intel/manifest.json) ---" -ForegroundColor Green
     $manifest = Get-Content dist/threat-intel/manifest.json | ConvertFrom-Json

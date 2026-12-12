@@ -9,6 +9,15 @@ resource "aws_vpc" "inspection" {
   })
 }
 
+# CIS AWS Benchmark / PCI-DSS: Restrict default VPC security group to zero ingress/egress
+resource "aws_default_security_group" "default" {
+  vpc_id = aws_vpc.inspection.id
+
+  tags = merge(var.tags, {
+    Name = "${var.name_prefix}-inspection-default-sg-restricted"
+  })
+}
+
 resource "aws_internet_gateway" "inspection" {
   vpc_id = aws_vpc.inspection.id
   tags = merge(var.tags, {

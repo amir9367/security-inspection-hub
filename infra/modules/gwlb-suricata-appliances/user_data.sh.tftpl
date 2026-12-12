@@ -50,15 +50,25 @@ OnUnitActiveSec=5min
 WantedBy=timers.target
 EOF
 
-# Lightweight TCP health-check responder on port 8080 for GWLB Target Group
+# Lightweight unprivileged health-check responder on port 8080 for GWLB Target Group
+mkdir -p /opt/sec-hub/health
+printf 'ok\n' > /opt/sec-hub/health/index.html
+chmod 0555 /opt/sec-hub/health
+chmod 0444 /opt/sec-hub/health/index.html
+
 cat <<'EOF' > /etc/systemd/system/gwlb-health.service
 [Unit]
 Description=GWLB Appliance Health Check Responder
 After=network.target
 
 [Service]
-ExecStart=/usr/bin/python3 -m http.server 8080 --bind 0.0.0.0
+User=nobody
+WorkingDirectory=/opt/sec-hub/health
+ExecStart=/usr/bin/python3 -m http.server 8080 --bind 0.0.0.0 --directory /opt/sec-hub/health
 Restart=always
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
 
 [Install]
 WantedBy=multi-user.target

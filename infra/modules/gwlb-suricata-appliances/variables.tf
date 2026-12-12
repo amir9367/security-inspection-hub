@@ -51,6 +51,11 @@ variable "max_size" {
   default = 6
 }
 
+variable "delete_protection" {
+  type    = bool
+  default = true
+}
+
 variable "tags" {
   type    = map(string)
   default = {}

@@ -13,7 +13,7 @@ mod tests {
         DiagnosticLevel, Direction, EnvironmentConfig, FirewallRule, PolicyFile, Protocol,
         RuleAction, RuleMetadata,
     };
-    use crate::validator::validate_policy;
+    use crate::validator::{validate_policy, validate_policy_bundle};
 
     fn sample_env() -> EnvironmentConfig {
         let mut aliases = BTreeMap::new();
@@ -100,6 +100,9 @@ mod tests {
         assert!(res1.policies[0]
             .suricata_rules
             .contains("10.20.0.0/16 any -> 10.10.0.0/16 443"));
+        assert!(res1.policies[0]
+            .suricata_rules
+            .contains("tls.sni; dotprefix; content:\".payments.cde.internal\"; endswith; nocase"));
     }
 
     #[test]
@@ -241,5 +244,79 @@ mod tests {
             NaiveDate::from_ymd_opt(2026, 12, 12).unwrap(),
         );
         assert!(diags.iter().any(|d| d.code == "CAPACITY_BUDGET_EXCEEDED"));
+    }
+
+    #[test]
+    fn detects_strict_order_blackhole_and_sid_overlap_across_policies() {
+        let env = sample_env();
+        let ingress = PolicyFile {
+            api_version: "sec-hub.io/v1".to_string(),
+            policy_set: "ingress-test".to_string(),
+            description: "Ingress policy with unscoped drop".to_string(),
+            direction: Direction::NorthSouthIngress,
+            sid_namespace_base: 1_000_000,
+            capacity_budget: 50,
+            rules: vec![default_deny_rule()],
+        };
+        let egress = PolicyFile {
+            api_version: "sec-hub.io/v1".to_string(),
+            policy_set: "egress-test".to_string(),
+            description: "Egress policy sharing SID base".to_string(),
+            direction: Direction::NorthSouthEgress,
+            sid_namespace_base: 1_000_000,
+            capacity_budget: 50,
+            rules: vec![default_deny_rule()],
+        };
+
+        let diags = validate_policy_bundle(
+            &[ingress, egress],
+            &env,
+            NaiveDate::from_ymd_opt(2026, 12, 12).unwrap(),
+        );
+        assert!(diags.iter().any(|d| d.code == "STRICT_ORDER_BLACKHOLE"));
+        assert!(diags.iter().any(|d| d.code == "SID_NAMESPACE_OVERLAP"));
+    }
+
+    #[test]
+    fn alert_rule_does_not_shadow_subsequent_terminating_rule() {
+        let env = sample_env();
+        let policy = sample_policy(vec![
+            FirewallRule {
+                id: "EW-001".to_string(),
+                action: RuleAction::Alert,
+                protocol: Protocol::Tcp,
+                source: "$SPOKE_APP".to_string(),
+                source_port: "any".to_string(),
+                destination: "$SPOKE_CDE".to_string(),
+                destination_port: "443".to_string(),
+                tls_sni: vec![],
+                http_host: vec![],
+                log: true,
+                suricata_options: vec![],
+                metadata: base_metadata("SEC-1001"),
+            },
+            FirewallRule {
+                id: "EW-002".to_string(),
+                action: RuleAction::Pass,
+                protocol: Protocol::Tls,
+                source: "$SPOKE_APP".to_string(),
+                source_port: "any".to_string(),
+                destination: "$SPOKE_CDE".to_string(),
+                destination_port: "443".to_string(),
+                tls_sni: vec!["payments.cde.internal".to_string()],
+                http_host: vec![],
+                log: true,
+                suricata_options: vec![],
+                metadata: base_metadata("SEC-1002"),
+            },
+            default_deny_rule(),
+        ]);
+
+        let diags = validate_policy(
+            &policy,
+            &env,
+            NaiveDate::from_ymd_opt(2026, 12, 12).unwrap(),
+        );
+        assert!(!diags.iter().any(|d| d.code == "SHADOWED_RULE"));
     }
 }
