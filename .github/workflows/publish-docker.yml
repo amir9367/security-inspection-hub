@@ -1,0 +1,78 @@
+name: Build, Smoke-Test & Publish Self-Hosted Docker Image (GHCR)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Dockerfile"
+      - ".dockerignore"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/**"
+      - "rules/**"
+      - "deploy/selfhosted/**"
+      - ".github/workflows/publish-docker.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "Dockerfile"
+      - "crates/**"
+      - "rules/**"
+      - "deploy/selfhosted/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-test-publish:
+    name: Build Image, Run Real Suricata -T Smoke Test & Publish to GHCR
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set lowercase image reference
+        id: meta
+        run: |
+          REPO_LOWER=$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')
+          echo "image=ghcr.io/${REPO_LOWER}" >> "$GITHUB_OUTPUT"
+          echo "sha_tag=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Build self-hosted Docker image
+        run: |
+          docker build \
+            -t "${{ steps.meta.outputs.image }}:latest" \
+            -t "${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.sha_tag }}" \
+            .
+
+      - name: Smoke-test rule-compiler, threat-intel, and real Suricata -T inside image
+        run: |
+          docker run --rm --entrypoint /bin/bash "${{ steps.meta.outputs.image }}:latest" -euo pipefail -c '
+            rule-compiler compile \
+              --rules-dir /etc/sechub/rules \
+              --env-file /etc/sechub/rules/environments/selfhosted.yaml \
+              --out-dir /var/lib/sechub/rules \
+              --strict-warnings
+            threat-intel sync \
+              --feeds /etc/sechub/rules/threat-intel/feeds.yaml \
+              --safelist /etc/sechub/rules/threat-intel/safelist.yaml \
+              --out-dir /var/lib/sechub/threat-intel \
+              --environment selfhosted
+            cp /var/lib/sechub/threat-intel/threat-intel.rules /var/lib/sechub/rules/threat-intel.rules
+            suricata -T -c /etc/sechub/suricata.yaml -l /var/log/suricata
+          '
+
+      - name: Log in to GitHub Container Registry (GHCR)
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push verified image to GHCR
+        if: github.event_name != 'pull_request'
+        run: |
+          docker push "${{ steps.meta.outputs.image }}:latest"
+          docker push "${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.sha_tag }}"

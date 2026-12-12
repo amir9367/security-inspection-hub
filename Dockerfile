@@ -1,9 +1,10 @@
-# syntax=docker/dockerfile:1.7
-
 # ---------------------------------------------------------------------------
 # Stage 1: Build pure-Rust GitOps Rule Compiler & Threat-Intel Engine
 # ---------------------------------------------------------------------------
-FROM rust:1.85-slim-bookworm AS builder
+ARG RUST_IMAGE=rust:1-slim-bookworm
+ARG RUNTIME_IMAGE=debian:bookworm-slim
+
+FROM ${RUST_IMAGE} AS builder
 
 WORKDIR /build
 
@@ -17,7 +18,7 @@ RUN cargo build --release --workspace \
 # ---------------------------------------------------------------------------
 # Stage 2: Lean Linux Suricata IPS/IDS + Automated Threat-Intel Runtime
 # ---------------------------------------------------------------------------
-FROM debian:bookworm-slim AS runtime
+FROM ${RUNTIME_IMAGE} AS runtime
 
 ENV DEBIAN_FRONTEND=noninteractive \
     SECHUB_ENV=selfhosted \
@@ -38,6 +39,7 @@ RUN apt-get update \
         curl \
         jq \
         nftables \
+        procps \
         suricata \
         tini \
     && rm -rf /var/lib/apt/lists/* \

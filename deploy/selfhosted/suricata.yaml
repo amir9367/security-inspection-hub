@@ -18,6 +18,8 @@ vars:
 
 default-log-dir: /var/log/suricata/
 default-rule-path: /var/lib/sechub/rules
+classification-file: /etc/suricata/classification.config
+reference-config-file: /etc/suricata/reference.config
 
 rule-files:
   - threat-intel.rules

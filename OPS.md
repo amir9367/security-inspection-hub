@@ -36,11 +36,43 @@ Also review [rules/threat-intel/safelist.yaml](rules/threat-intel/safelist.yaml)
 - Your admin/SSH jump-host IP (`/32`)
 - Any critical upstream APIs or DNS resolvers you must never block
 
-### 2.2 Build and launch
+### 2.2 Launch (3 options — choose what fits your server)
+
+#### Option A: Pull prebuilt image from GitHub Container Registry (Recommended — no Docker Hub needed)
+
+GitHub Actions automatically builds, runs `suricata -T`, and publishes the image to `ghcr.io`:
 
 ```bash
 # Replace eth0 with your server's actual interface name from `ip -br link show`
+SECHUB_MODE=ids SECHUB_IFACE=eth0 docker compose pull
+SECHUB_MODE=ids SECHUB_IFACE=eth0 docker compose up -d
+```
+
+> **Note:** If the GHCR package is still private on GitHub, either set the package visibility to **Public** under your GitHub repo -> **Packages** -> `security-inspection-hub` -> **Package settings**, or log in once with `echo "$GITHUB_TOKEN" | docker login ghcr.io -u <username> --password-stdin`.
+
+#### Option B: Build locally on the server (including Docker Hub mirror support)
+
+```bash
+# Standard Docker Hub build
 SECHUB_MODE=ids SECHUB_IFACE=eth0 docker compose up -d --build
+```
+
+If your server receives **`403 Forbidden`** from `registry-1.docker.io` (geo-restricted / rate-limited Docker Hub), override `RUST_IMAGE` and `RUNTIME_IMAGE` with any accessible registry mirror:
+
+```bash
+RUST_IMAGE=docker.arvancloud.ir/rust:1-slim-bookworm \
+RUNTIME_IMAGE=docker.arvancloud.ir/debian:bookworm-slim \
+SECHUB_MODE=ids SECHUB_IFACE=eth0 \
+docker compose up -d --build
+```
+
+#### Option C: Native Linux install (Zero Docker required — Ubuntu/Debian)
+
+If you prefer not to use Docker at all, run the native `systemd` installer:
+
+```bash
+sudo SECHUB_MODE=ids SECHUB_IFACE=eth0 ./deploy/selfhosted/install-native.sh
+journalctl -u sechub-inspection -f
 ```
 
 ### 2.3 Verify startup and rule compilation

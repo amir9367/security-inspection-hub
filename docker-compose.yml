@@ -1,9 +1,12 @@
 services:
   inspection-hub:
+    image: "${SECHUB_IMAGE:-ghcr.io/amir9367/security-inspection-hub:latest}"
     build:
       context: .
       dockerfile: Dockerfile
-    image: security-inspection-hub:local
+      args:
+        RUST_IMAGE: "${RUST_IMAGE:-rust:1-slim-bookworm}"
+        RUNTIME_IMAGE: "${RUNTIME_IMAGE:-debian:bookworm-slim}"
     container_name: security-inspection-hub
     restart: unless-stopped
     # Host network is required for Suricata IDS (AF_PACKET) and IPS (NFQUEUE) to see server traffic
